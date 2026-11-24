@@ -1,0 +1,33 @@
+# FaceKey — Python 3.11+ (Mac). On the Pi use deploy/setup_pi.sh, which installs
+# deploy/requirements-pi.txt instead (numpy, OpenCV, picamera2, lgpio come from apt).
+
+# --- Phase 1: config + hardware ---
+gpiozero>=2.0.1,<3
+python-dotenv>=1.0
+
+# --- Phase 2: Telegram bot (plain HTTPS via requests) + localhost debug server ---
+requests>=2.31
+flask>=3.0
+
+# --- Phase 3: AI (OpenAI SDK — also talks to Groq) ---
+openai>=1.40
+
+# --- Phase 4: camera, face recognition, Firestore ---
+opencv-python-headless>=4.8
+numpy>=1.24
+Pillow>=10
+Click>=6.0
+dlib-bin>=19.24              # prebuilt dlib wheels for macOS arm64 AND Pi 5 (no 20-min compile)
+face_recognition_models>=0.3.0
+setuptools<81                # face_recognition_models still imports pkg_resources
+firebase-admin>=6.5
+# face_recognition itself must be installed WITHOUT deps (it asks for "dlib", which
+# would compile from source; dlib-bin above provides the same module):
+#     pip install --no-deps face_recognition==1.3.0
+
+# --- Phase 5+: voice replies (Kannada/Hindi/English speech, OGG voice notes) ---
+gTTS>=2.5
+av>=12                       # PyAV: MP3 -> OGG/Opus so Telegram shows a real voice note
+
+# --- dev / tests ---
+pytest>=8

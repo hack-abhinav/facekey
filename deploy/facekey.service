@@ -1,0 +1,27 @@
+# systemd unit for FaceKey. setup_pi.sh fills in __USER__ and __DIR__ and installs it as
+# /etc/systemd/system/facekey.service.
+#   sudo systemctl start facekey      # start now
+#   sudo systemctl stop facekey       # stop (the door locks first)
+#   journalctl -u facekey -f          # live logs
+[Unit]
+Description=FaceKey smart face-recognition door lock
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__DIR__
+ExecStart=__DIR__/.venv/bin/python main.py
+Environment=PYTHONUNBUFFERED=1
+SupplementaryGroups=gpio video
+# Crash or power blip: back in 3 s. On stop, main.py gets SIGTERM, locks the door and
+# releases the pins; if it ever hangs, systemd kills it and the relay drops out
+# (fail-secure solenoid stays locked).
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
