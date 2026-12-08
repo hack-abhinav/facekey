@@ -36,6 +36,7 @@ log = logging.getLogger("hardware")
 warnings.filterwarnings("ignore", category=PWMSoftwareFallback)
 
 SPEED_OF_SOUND = 343.26  # m/s, same constant gpiozero uses
+SENSOR_WARMUP_SECONDS = 3.0  # a wired sensor fills its queue in ~0.7 s
 
 
 class Hardware:
@@ -94,10 +95,17 @@ class Hardware:
         self._closed = False
         # DistanceSensor keeps a median of its last 9 readings. Until that queue
         # is full (~0.7 s), reads block and no in/out-of-range events fire, so
-        # warm it up here. After this, events are real transitions.
-        first = self.distance_cm()
-        log.info("Hardware ready (%s pins), sensor reads %.0f cm",
-                 "MOCK" if self.mock else "REAL", first)
+        # warm it up here. After this, events are real transitions. If no echo
+        # ever comes back (sensor not wired, or broken), gpiozero's reads would
+        # block forever, so wait a bounded time and carry on without it.
+        if self._sensor_queue().full.wait(SENSOR_WARMUP_SECONDS):
+            log.info("Hardware ready (%s pins), sensor reads %.0f cm",
+                     "MOCK" if self.mock else "REAL", self.distance_cm())
+        else:
+            log.warning("Hardware ready (%s pins), but the distance sensor gives no readings "
+                        "(not wired? check TRIG GPIO%d / ECHO GPIO%d). Carrying on: Telegram "
+                        "works, the camera just won't wake by itself until the sensor answers.",
+                        "MOCK" if self.mock else "REAL", config.PIN_TRIG, config.PIN_ECHO)
 
     # --- callbacks ------------------------------------------------------------
     # gpiozero runs these on its own background threads: keep them quick.
@@ -112,11 +120,22 @@ class Hardware:
     def on_presence_gone(self, fn: Callable[[], None]) -> None:
         self.sensor.when_out_of_range = fn
 
+    def _sensor_queue(self):
+        # gpiozero's reading queue: its `full` event is set once the first median exists.
+        return self.sensor._queue
+
+    def sensor_ready(self) -> bool:
+        """False until the sensor has produced readings (never, if it isn't wired)."""
+        return self._sensor_queue().full.is_set()
+
     def distance_cm(self) -> float:
+        """Distance in cm. Never blocks: with no readings yet, reports max range (nobody)."""
+        if not self.sensor_ready():
+            return float(config.SENSOR_MAX_DISTANCE_CM)
         return round(self.sensor.distance * 100, 1)
 
     def someone_present(self) -> bool:
-        return self.sensor.in_range
+        return self.sensor_ready() and self.sensor.in_range
 
     # --- buzzer patterns ------------------------------------------------------
 

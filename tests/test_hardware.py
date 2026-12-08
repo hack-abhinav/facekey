@@ -82,3 +82,22 @@ def test_fail_safe_locks(hw, door):
     door.fail_safe()
     s = hw.status()
     assert door.is_locked and s["relay"] == "OFF" and s["red_led"]
+
+
+def test_unwired_sensor_does_not_block(monkeypatch):
+    """No echo ever comes back (sensor not wired): startup and every read must still return."""
+    import hardware
+    from gpiozero.pins.mock import MockTriggerPin
+
+    monkeypatch.setattr(MockTriggerPin, "_echo", lambda self: None)  # echo pin never goes high
+    monkeypatch.setattr(hardware, "SENSOR_WARMUP_SECONDS", 0.5)
+    start = time.monotonic()
+    h = hardware.Hardware(mock=True)
+    try:
+        assert time.monotonic() - start < 3
+        assert not h.sensor_ready()
+        assert h.distance_cm() == config.SENSOR_MAX_DISTANCE_CM
+        assert not h.someone_present()
+        assert h.status()["distance_cm"] == config.SENSOR_MAX_DISTANCE_CM
+    finally:
+        h.close()
