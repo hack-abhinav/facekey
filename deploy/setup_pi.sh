@@ -118,8 +118,12 @@ fi
 say "Installing the auto-start service (facekey.service)"
 sed -e "s#__USER__#$APP_USER#g" -e "s#__DIR__#$APP_DIR#g" deploy/facekey.service \
     | sudo tee /etc/systemd/system/facekey.service > /dev/null
+sed -e "s#__DIR__#$APP_DIR#g" deploy/facekey-camera.service \
+    | sudo tee /etc/systemd/system/facekey-camera.service > /dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable facekey > /dev/null 2>&1 && ok "enabled: FaceKey starts on every boot"
+sudo systemctl enable facekey-camera > /dev/null 2>&1 \
+    && ok "enabled: camera retry at boot (for cameras that aren't ready in time)"
 
 cat <<EOF
 
