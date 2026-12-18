@@ -8,7 +8,8 @@ The ultrasonic sensor is simulated with gpiozero's MockTriggerPin: we set how
 long the echo pulse lasts, and the real DistanceSensor code measures it.
 
 Wiring summary (BCM numbers, see config.py):
-    relay   GPIO17  active-LOW board -> 12 V solenoid (relay ON = unlocked)
+    relay   GPIO17  active-LOW board -> 12 V solenoid (relay ON = unlocked);
+                    OFF lets go of the pin (see OpenDrainRelay)
     green   GPIO27  on while unlocked
     red     GPIO22  on while locked
     buzzer  GPIO23  active buzzer
@@ -39,6 +40,35 @@ SPEED_OF_SOUND = 343.26  # m/s, same constant gpiozero uses
 SENSOR_WARMUP_SECONDS = 3.0  # a wired sensor fills its queue in ~0.7 s
 
 
+class OpenDrainRelay:
+    """Active-low relay that is switched OFF by letting go of the pin, not by driving it HIGH.
+
+    Most 5 V relay boards pull IN up to their own 5 V. A Pi pin only reaches 3.3 V,
+    which many of those boards still read as "on", so the relay never releases and
+    the solenoid stays powered. Letting go of the pin (input, no pull) lets the
+    board pull IN up to 5 V by itself. ON still drives the pin LOW.
+    """
+
+    def __init__(self, pin: int, pin_factory=None):
+        self._dev = OutputDevice(pin, active_high=False, initial_value=False, pin_factory=pin_factory)
+        self.pin = self._dev.pin
+        self.is_active = False
+        self.off()
+
+    def on(self) -> None:
+        self.pin.function = "output"
+        self.pin.state = 0
+        self.is_active = True
+
+    def off(self) -> None:
+        self.pin.function = "input"
+        self.pin.pull = "floating"
+        self.is_active = False
+
+    def close(self) -> None:
+        self._dev.close()
+
+
 class Hardware:
     """Owns every gpiozero device. The Door class decides what they do."""
 
@@ -66,14 +96,17 @@ class Hardware:
 
         self.factory = factory
 
-        # initial_value=False -> relay OFF from the very first instant (pin held
-        # HIGH for an active-low board), so the door never twitches open on boot.
-        self.relay = OutputDevice(
-            config.PIN_RELAY,
-            active_high=not config.RELAY_ACTIVE_LOW,
-            initial_value=False,
-            pin_factory=factory,
-        )
+        # initial_value=False -> relay OFF from the very first instant, so the
+        # door never twitches open on boot.
+        if config.RELAY_ACTIVE_LOW and config.RELAY_OPEN_DRAIN:
+            self.relay = OpenDrainRelay(config.PIN_RELAY, pin_factory=factory)
+        else:
+            self.relay = OutputDevice(
+                config.PIN_RELAY,
+                active_high=not config.RELAY_ACTIVE_LOW,
+                initial_value=False,
+                pin_factory=factory,
+            )
         self.green = LED(config.PIN_GREEN_LED, pin_factory=factory)
         self.red = LED(config.PIN_RED_LED, pin_factory=factory)
         self.buzzer = Buzzer(
@@ -183,13 +216,18 @@ class Hardware:
     def status(self) -> dict:
         return {
             "relay": "ON" if self.relay.is_active else "OFF",
-            "relay_pin": "HIGH" if self.relay.pin.state else "LOW",
+            "relay_pin": self._relay_pin_label(),
             "green_led": self.green.is_lit,
             "red_led": self.red.is_lit,
             "buzzer": self.buzzer.is_active,
             "button_pressed": self.button.is_pressed,
             "distance_cm": self.distance_cm(),
         }
+
+    def _relay_pin_label(self) -> str:
+        if isinstance(self.relay, OpenDrainRelay) and not self.relay.is_active:
+            return "OPEN"  # released: the relay board pulls IN up to 5 V itself
+        return "HIGH" if self.relay.pin.state else "LOW"
 
     def close(self) -> None:
         if self._closed:

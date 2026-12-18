@@ -15,11 +15,12 @@ def wait_for(cond, timeout=3.0):
     return False
 
 
-def test_starts_locked_with_relay_pin_high(hw, door):
+def test_starts_locked_with_relay_pin_released(hw, door):
     s = hw.status()
     assert door.is_locked
     assert s["relay"] == "OFF"
-    assert s["relay_pin"] == "HIGH"  # active-low board: HIGH = relay off = locked
+    assert s["relay_pin"] == "OPEN"  # active-low board, pin let go = relay off = locked
+    assert hw.relay.pin.function == "input" and hw.relay.pin.pull == "floating"
     assert s["red_led"] and not s["green_led"]
 
 
@@ -31,7 +32,30 @@ def test_unlock_then_auto_relock(hw, door):
     assert s["green_led"] and not s["red_led"]
     assert wait_for(lambda: door.is_locked, timeout=2)
     s = hw.status()
-    assert s["relay_pin"] == "HIGH" and s["red_led"] and not s["green_led"]
+    assert s["relay_pin"] == "OPEN" and s["red_led"] and not s["green_led"]
+
+
+def test_unlock_drives_relay_pin_low(hw, door):
+    door.unlock(5)
+    assert hw.relay.pin.function == "output" and hw.relay.pin.state == 0
+    door.lock()
+    assert hw.relay.pin.function == "input"
+
+
+def test_push_pull_relay_when_open_drain_is_off(monkeypatch):
+    monkeypatch.setattr(config, "RELAY_OPEN_DRAIN", False)
+    from hardware import Door, Hardware
+    h = Hardware(mock=True)
+    d = Door(h)
+    try:
+        assert h.status()["relay_pin"] == "HIGH"
+        d.unlock(5)
+        assert h.status()["relay_pin"] == "LOW"
+        d.lock()
+        assert h.status()["relay_pin"] == "HIGH"
+    finally:
+        d.fail_safe()
+        h.close()
 
 
 def test_second_unlock_restarts_countdown(door):

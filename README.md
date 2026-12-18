@@ -54,7 +54,8 @@ python main.py
 | Part | Connect | Notes |
 |---|---|---|
 | **RCWL-1601** sensor | VCC → 3.3 V [1], GND → GND [9], TRIG → GPIO5 [29], ECHO → GPIO6 [31] | Powered from 3.3 V, so ECHO is safe for the Pi. Don't use a 5 V HC-SR04 without a voltage divider. |
-| **Relay module** | VCC → 5 V [2], GND → GND [6], IN → GPIO17 [11] | Jumper on **L** = `RELAY_ACTIVE_LOW=true` (default); on **H** = `false`. |
+| **HC-SR04** sensor (instead of the RCWL-1601) | VCC → 5 V [4], GND → GND [9], TRIG → GPIO5 [29], ECHO → divider → GPIO6 [31] | ECHO outputs 5 V. Divider from three equal resistors (1–10 kΩ): ECHO →R→ GPIO6, then GPIO6 →R→R→ GND. Never wire ECHO straight to the Pi. |
+| **Relay module** | VCC → 5 V [2], GND → GND [6], IN → GPIO17 [11] | Jumper on **L** = `RELAY_ACTIVE_LOW=true` (default); on **H** = `false`. OFF lets go of the pin, so 5 V boards that ignore a 3.3 V HIGH still release. |
 | Relay contacts | 12 V adapter **+** → COM; NO → solenoid **+**; solenoid **−** → 12 V adapter **−** | 12 V never touches the Pi. |
 | **1N4007 diode** | Across the solenoid: stripe → solenoid **+**, other end → **−** | Absorbs the voltage spike when the solenoid switches off. Don't skip it. |
 | **Green LED** | GPIO27 [13] → 330 Ω → long leg; short leg → GND [14] | On = unlocked |
@@ -149,7 +150,8 @@ Type, use the `/` menu, or send a voice note in English, ಕನ್ನಡ or ह�
 
 | Problem | Fix |
 |---|---|
-| Relay never switches off | Many 5 V relay boards don't release with a 3.3 V signal. Move the jumper to **H** and set `RELAY_ACTIVE_LOW=false`, or use a 3.3 V relay / MOSFET module. |
+| Pi doesn't join the phone hotspot | Turn the hotspot on **before** powering the Pi. If the network is missing at boot, the Pi gives up (`journalctl -u NetworkManager` shows `ssid-not-found`). On an iPhone, keep the Personal Hotspot screen open. |
+| Relay never switches off | Many 5 V relay boards don't release with a 3.3 V signal. FaceKey handles this by default (`RELAY_OPEN_DRAIN=true`: OFF lets go of the pin, so the board pulls IN to 5 V itself). If it still sticks, move the jumper to **H** and set `RELAY_ACTIVE_LOW=false`, or use a 3.3 V relay / MOSFET module. |
 | `Telegram: another program is using this bot token` | FaceKey is running twice (Mac + Pi, or a terminal + the service). Stop one. |
 | Bot doesn't answer you | Check `OWNER_TELEGRAM_IDS`; the log shows `ignored message from non-owner … (Telegram ID …)`. |
 | Distance always 200 cm | TRIG/ECHO swapped, or the sensor isn't on 3.3 V. Run `hwtest.py`. |

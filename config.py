@@ -83,6 +83,9 @@ PIN_BUZZER = _int("PIN_BUZZER", 23)
 PIN_EXIT_BUTTON = _int("PIN_EXIT_BUTTON", 24)
 
 RELAY_ACTIVE_LOW = _bool("RELAY_ACTIVE_LOW", True)    # your relay board: LOW = relay ON
+# Active-low only: switch the relay OFF by letting go of the pin instead of driving
+# it to 3.3 V, which many 5 V relay boards still read as ON (relay never releases).
+RELAY_OPEN_DRAIN = _bool("RELAY_OPEN_DRAIN", True)
 BUZZER_ACTIVE_LOW = _bool("BUZZER_ACTIVE_LOW", False)  # most active buzzers are active-high
 
 # --- Door / sensor timing ---------------------------------------------------
