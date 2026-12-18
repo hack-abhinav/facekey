@@ -109,6 +109,9 @@ say "Looking for the camera"
 if command -v rpicam-hello > /dev/null; then
     if rpicam-hello --list-cameras 2>&1 | grep -q "imx\|ov5647"; then
         ok "$(rpicam-hello --list-cameras 2>&1 | grep -m1 -E 'imx|ov5647' | sed 's/^ *//')"
+        if rpicam-hello --list-cameras 2>&1 | grep -q "ov5647"; then
+            ok "Camera v1.3 (OV5647): fixed focus, so faces are sharpest at 40-60 cm in good light"
+        fi
     else
         warn "no camera found: check the ribbon cable (contacts the right way round, latch closed)"
     fi

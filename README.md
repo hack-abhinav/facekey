@@ -2,8 +2,8 @@
 
 A door lock that opens for the faces it knows, asks the owner on **Telegram** about
 everyone else, and understands **English, ಕನ್ನಡ and हिन्दी**, typed or spoken.
-Built for a Raspberry Pi (5, 4 or Zero 2 W) with a Pi Camera Module 3, and fully
-runnable on a Mac with simulated hardware.
+Built for a Raspberry Pi (5, 4 or Zero 2 W) with any Pi camera (v1.3, V2 or Module 3),
+and fully runnable on a Mac with simulated hardware.
 
 ## What it does
 
@@ -22,7 +22,7 @@ runnable on a Mac with simulated hardware.
 
 ```
  RCWL-1601 ──wake──▶ camera ──▶ face_recognition ──▶ blink check ──▶ relay ▶ 12 V solenoid
-  (< 50 cm)       (Pi Camera 3)   (tolerance 0.5)                    LEDs, buzzer
+  (< 50 cm)       (Pi camera)     (tolerance 0.5)                    LEDs, buzzer
                                        │ unknown / not allowed now
                                        ▼
  Telegram  ◀── photo + ✅/❌ + AI description ──  visitor desk (2-min timeout, 3-strike alarm)
@@ -61,7 +61,7 @@ python main.py
 | **Red LED** | GPIO22 [15] → 330 Ω → long leg; short leg → GND [20] | On = locked |
 | **Active buzzer** | VCC → 3.3 V [17] (or 5 V for 3-pin transistor modules), GND [25], signal → GPIO23 [16] | Beeps when idle? Set `BUZZER_ACTIVE_LOW=true`. |
 | **Exit button** | One leg → GPIO24 [18], other leg → GND [30] | Uses the Pi's internal pull-up. A 3-pin button module: OUT → GPIO24, VCC → 3.3 V. |
-| **Camera Module 3** | Ribbon into the CAMERA port | Pi 5 and Zero need the 22-to-15-pin **CSI** cable; Pi 4 uses the camera's own cable. |
+| **Pi camera** (v1.3, V2 or 3) | Ribbon into the CAMERA port | **Pi 4:** the port between HDMI and the audio jack; lift the latch, silver contacts facing the HDMI ports, press the latch down. The camera's own cable fits. Pi 5 and Zero need the 22-to-15-pin **CSI** cable. Power off before plugging in. |
 
 The Pi gets its own USB power supply (Pi 5: 27 W, Pi 4: 15 W, Zero: 2.5 A micro-USB);
 the solenoid gets the 12 V adapter. The solenoid should be **fail-secure**: locked when unpowered.
@@ -143,7 +143,7 @@ Type, use the `/` menu, or send a voice note in English, ಕನ್ನಡ or ह�
 | `panel.py` | The door panel web page |
 | `simulator.py` · `hwtest.py` · `enroll.py` | Keyboard simulator · wiring self-test · face CLI |
 | `deploy/` | `setup_pi.sh`, `facekey.service`, `requirements-pi.txt` |
-| `tests/` | `pytest -q`: 144 tests, mock pins and fake Telegram/AI, nothing goes online |
+| `tests/` | `pytest -q`: 147 tests, mock pins and fake Telegram/AI, nothing goes online |
 
 ## 7. Troubleshooting
 
@@ -153,7 +153,9 @@ Type, use the `/` menu, or send a voice note in English, ಕನ್ನಡ or ह�
 | `Telegram: another program is using this bot token` | FaceKey is running twice (Mac + Pi, or a terminal + the service). Stop one. |
 | Bot doesn't answer you | Check `OWNER_TELEGRAM_IDS`; the log shows `ignored message from non-owner … (Telegram ID …)`. |
 | Distance always 200 cm | TRIG/ECHO swapped, or the sensor isn't on 3.3 V. Run `hwtest.py`. |
-| No camera | `rpicam-hello --list-cameras`; reseat the ribbon (contacts the right way, latch closed). |
+| No camera | `rpicam-hello --list-cameras`; reseat the ribbon (contacts the right way, latch closed). Still nothing with a v1.3: check `/boot/firmware/config.txt` has `camera_auto_detect=1`, or add `dtoverlay=ov5647` and reboot. |
+| Faces blurry (v1.3 / V2) | These cameras are fixed focus. Stand 40-60 cm away (`DISTANCE_THRESHOLD_CM`) and give the door good light; the v1.3 is weak in the dark. |
+| Picture is pink or purple | Usually a **NoIR** v1.3 clone (no infrared filter). Face unlock still works; only the colours in photos and AI descriptions are off. |
 | Known face keeps asking the owner "didn't blink" | Better light, look straight at the camera, or try `LIVENESS=turn` (Zero) / `LIVENESS_SECONDS=8`. |
 | Strangers recognised as someone | Lower `FACE_TOLERANCE` (e.g. 0.45) and re-enrol in the door's lighting. |
 | AI errors / 429 | The free Groq limit was hit for a minute; keyword commands keep working. |
