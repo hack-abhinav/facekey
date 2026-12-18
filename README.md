@@ -2,8 +2,8 @@
 
 A door lock that opens for the faces it knows, asks the owner on **Telegram** about
 everyone else, and understands **English, ಕನ್ನಡ and हिन्दी**, typed or spoken.
-Built for a Raspberry Pi (5, 4 or Zero 2 W) with a Pi Camera Module 3, and fully
-runnable on a Mac with simulated hardware.
+Built for a Raspberry Pi (5, 4 or Zero 2 W) with any Pi camera (v1.3, V2 or Module 3),
+and fully runnable on a Mac with simulated hardware.
 
 ## What it does
 
@@ -22,7 +22,7 @@ runnable on a Mac with simulated hardware.
 
 ```
  RCWL-1601 ──wake──▶ camera ──▶ face_recognition ──▶ blink check ──▶ relay ▶ 12 V solenoid
-  (< 50 cm)       (Pi Camera 3)   (tolerance 0.5)                    LEDs, buzzer
+  (< 50 cm)       (Pi camera)     (tolerance 0.5)                    LEDs, buzzer
                                        │ unknown / not allowed now
                                        ▼
  Telegram  ◀── photo + ✅/❌ + AI description ──  visitor desk (2-min timeout, 3-strike alarm)
@@ -54,14 +54,15 @@ python main.py
 | Part | Connect | Notes |
 |---|---|---|
 | **RCWL-1601** sensor | VCC → 3.3 V [1], GND → GND [9], TRIG → GPIO5 [29], ECHO → GPIO6 [31] | Powered from 3.3 V, so ECHO is safe for the Pi. Don't use a 5 V HC-SR04 without a voltage divider. |
-| **Relay module** | VCC → 5 V [2], GND → GND [6], IN → GPIO17 [11] | Jumper on **L** = `RELAY_ACTIVE_LOW=true` (default); on **H** = `false`. |
+| **HC-SR04** sensor (instead of the RCWL-1601) | VCC → 5 V [4], GND → GND [9], TRIG → GPIO5 [29], ECHO → divider → GPIO6 [31] | ECHO outputs 5 V. Divider from three equal resistors (1–10 kΩ): ECHO →R→ GPIO6, then GPIO6 →R→R→ GND. Never wire ECHO straight to the Pi. |
+| **Relay module** | VCC → 5 V [2], GND → GND [6], IN → GPIO17 [11] | Jumper on **L** = `RELAY_ACTIVE_LOW=true` (default); on **H** = `false`. OFF lets go of the pin, so 5 V boards that ignore a 3.3 V HIGH still release. |
 | Relay contacts | 12 V adapter **+** → COM; NO → solenoid **+**; solenoid **−** → 12 V adapter **−** | 12 V never touches the Pi. |
 | **1N4007 diode** | Across the solenoid: stripe → solenoid **+**, other end → **−** | Absorbs the voltage spike when the solenoid switches off. Don't skip it. |
 | **Green LED** | GPIO27 [13] → 330 Ω → long leg; short leg → GND [14] | On = unlocked |
 | **Red LED** | GPIO22 [15] → 330 Ω → long leg; short leg → GND [20] | On = locked |
 | **Active buzzer** | VCC → 3.3 V [17] (or 5 V for 3-pin transistor modules), GND [25], signal → GPIO23 [16] | Beeps when idle? Set `BUZZER_ACTIVE_LOW=true`. |
 | **Exit button** | One leg → GPIO24 [18], other leg → GND [30] | Uses the Pi's internal pull-up. A 3-pin button module: OUT → GPIO24, VCC → 3.3 V. |
-| **Camera Module 3** | Ribbon into the CAMERA port | Pi 5 and Zero need the 22-to-15-pin **CSI** cable; Pi 4 uses the camera's own cable. |
+| **Pi camera** (v1.3, V2 or 3) | Ribbon into the CAMERA port | **Pi 4:** the port between HDMI and the audio jack; lift the latch, silver contacts facing the HDMI ports, press the latch down. The camera's own cable fits. Pi 5 and Zero need the 22-to-15-pin **CSI** cable. Power off before plugging in. |
 
 The Pi gets its own USB power supply (Pi 5: 27 W, Pi 4: 15 W, Zero: 2.5 A micro-USB);
 the solenoid gets the 12 V adapter. The solenoid should be **fail-secure**: locked when unpowered.
@@ -143,17 +144,20 @@ Type, use the `/` menu, or send a voice note in English, ಕನ್ನಡ or ह�
 | `panel.py` | The door panel web page |
 | `simulator.py` · `hwtest.py` · `enroll.py` | Keyboard simulator · wiring self-test · face CLI |
 | `deploy/` | `setup_pi.sh`, `facekey.service`, `requirements-pi.txt` |
-| `tests/` | `pytest -q`: 144 tests, mock pins and fake Telegram/AI, nothing goes online |
+| `tests/` | `pytest -q`: 147 tests, mock pins and fake Telegram/AI, nothing goes online |
 
 ## 7. Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| Relay never switches off | Many 5 V relay boards don't release with a 3.3 V signal. Move the jumper to **H** and set `RELAY_ACTIVE_LOW=false`, or use a 3.3 V relay / MOSFET module. |
+| Pi doesn't join the phone hotspot | Turn the hotspot on **before** powering the Pi. If the network is missing at boot, the Pi gives up (`journalctl -u NetworkManager` shows `ssid-not-found`). On an iPhone, keep the Personal Hotspot screen open. |
+| Relay never switches off | Many 5 V relay boards don't release with a 3.3 V signal. FaceKey handles this by default (`RELAY_OPEN_DRAIN=true`: OFF lets go of the pin, so the board pulls IN to 5 V itself). If it still sticks, move the jumper to **H** and set `RELAY_ACTIVE_LOW=false`, or use a 3.3 V relay / MOSFET module. |
 | `Telegram: another program is using this bot token` | FaceKey is running twice (Mac + Pi, or a terminal + the service). Stop one. |
 | Bot doesn't answer you | Check `OWNER_TELEGRAM_IDS`; the log shows `ignored message from non-owner … (Telegram ID …)`. |
 | Distance always 200 cm | TRIG/ECHO swapped, or the sensor isn't on 3.3 V. Run `hwtest.py`. |
-| No camera | `rpicam-hello --list-cameras`; reseat the ribbon (contacts the right way, latch closed). |
+| No camera | `rpicam-hello --list-cameras`; reseat the ribbon (contacts the right way, latch closed). Still nothing with a v1.3: check `/boot/firmware/config.txt` has `camera_auto_detect=1`, or add `dtoverlay=ov5647` and reboot. |
+| Faces blurry (v1.3 / V2) | These cameras are fixed focus. Stand 40-60 cm away (`DISTANCE_THRESHOLD_CM`) and give the door good light; the v1.3 is weak in the dark. |
+| Picture is pink or purple | Usually a **NoIR** v1.3 clone (no infrared filter). Face unlock still works; only the colours in photos and AI descriptions are off. |
 | Known face keeps asking the owner "didn't blink" | Better light, look straight at the camera, or try `LIVENESS=turn` (Zero) / `LIVENESS_SECONDS=8`. |
 | Strangers recognised as someone | Lower `FACE_TOLERANCE` (e.g. 0.45) and re-enrol in the door's lighting. |
 | AI errors / 429 | The free Groq limit was hit for a minute; keyword commands keep working. |

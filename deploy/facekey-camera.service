@@ -1,0 +1,14 @@
+# Retries camera drivers that failed at boot (see camera-retry.sh). setup_pi.sh fills in
+# __DIR__ and installs it as /etc/systemd/system/facekey-camera.service.
+[Unit]
+Description=FaceKey: retry the camera if it was not ready at boot
+After=systemd-modules-load.service
+Before=facekey.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 3
+ExecStart=/bin/sh __DIR__/deploy/camera-retry.sh
+
+[Install]
+WantedBy=multi-user.target

@@ -2,7 +2,8 @@
 Camera interface with two implementations and the same methods:
 
     WebcamCamera  - laptop webcam through OpenCV (Mac)
-    PiCamera      - Pi Camera V2 / Module 3 through picamera2 (Pi)
+    PiCamera      - any libcamera Pi camera through picamera2 (Pi): v1.3 (OV5647),
+                    V2 (IMX219), Module 3 (IMX708)
 
     cam = make_camera()          # picks one from config.CAMERA
     cam.open()
@@ -117,6 +118,8 @@ class PiCamera(Camera):
     def __init__(self):
         super().__init__()
         self.cam = None
+        self.model = "unknown"   # sensor name, e.g. "ov5647" (v1.3), "imx219" (V2), "imx708" (Module 3)
+        self.autofocus = False
 
     def open(self) -> None:
         if self._open:
@@ -135,15 +138,21 @@ class PiCamera(Camera):
         except Exception as e:
             self.close()
             raise CameraError(f"Pi camera failed to start: {e} (cable seated? `rpicam-hello` works?)") from e
-        try:  # Camera Module 3 has autofocus; V2 doesn't (ignore the error there)
-            from libcamera import controls
+        self.model = str(self.cam.camera_properties.get("Model", "unknown"))
+        # Only Camera Module 3 has autofocus. v1.3 and V2 are fixed focus (sharpest from
+        # about 1 m out, still fine for faces at 40-60 cm), so there is nothing to set.
+        if "AfMode" in self.cam.camera_controls:
+            try:
+                from libcamera import controls
 
-            self.cam.set_controls({"AfMode": controls.AfModeEnum.Continuous})
-        except Exception:  # noqa: BLE001
-            pass
+                self.cam.set_controls({"AfMode": controls.AfModeEnum.Continuous})
+                self.autofocus = True
+            except Exception as e:  # noqa: BLE001
+                log.warning("could not turn on autofocus: %s", e)
         time.sleep(0.5)  # let auto-exposure settle
         self._open = True
-        log.info("Pi camera on")
+        log.info("Pi camera on (%s, %s)", self.model,
+                 "autofocus" if self.autofocus else "fixed focus")
 
     def read(self):
         if not self._open:

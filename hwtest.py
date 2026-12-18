@@ -106,6 +106,8 @@ def camera_test() -> str:
                 if frame is not None:
                     break
                 time.sleep(0.1)
+            model = getattr(cam, "model", None)
+            sensor = f"{model}, {'autofocus' if cam.autofocus else 'fixed focus'}, " if model else ""
     except CameraError as e:
         return f"FAIL ({e})"
     if frame is None:
@@ -115,7 +117,7 @@ def camera_test() -> str:
     cv2.imwrite(str(out), frame)
     faces = Recognizer(FaceStore()).recognize(frame)
     who = ", ".join(f.name or "unknown" for f in faces) or "no face in view"
-    return f"PASS ({frame.shape[1]}x{frame.shape[0]}, {who}) -> {out}"
+    return f"PASS ({sensor}{frame.shape[1]}x{frame.shape[0]}, {who}) -> {out}"
 
 
 if __name__ == "__main__":

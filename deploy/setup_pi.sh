@@ -17,7 +17,13 @@ die()  { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 # --- 0. checks ------------------------------------------------------------------------------
 say "Checking this Pi"
-[ "$(uname -m)" = "aarch64" ] || die "This is a 32-bit OS ($(uname -m)). Flash the 64-bit Raspberry Pi OS with Raspberry Pi Imager."
+# dpkg, not uname: a Pi 4 often runs a 64-bit kernel (uname says aarch64) under a 32-bit OS.
+ARCH="$(dpkg --print-architecture)"
+case "$ARCH" in
+    arm64) ;;
+    armhf) warn "32-bit OS (armhf): using 32-bit builds from piwheels.org. Works, but a 64-bit OS is faster." ;;
+    *)     die "Unsupported OS architecture: $ARCH. Flash the 64-bit Raspberry Pi OS with Raspberry Pi Imager." ;;
+esac
 MODEL="$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || echo unknown)"
 RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 PY="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
@@ -33,6 +39,12 @@ sudo apt-get install -y -qq --no-install-recommends \
 sudo apt-get install -y -qq --no-install-recommends rpicam-apps-lite > /dev/null 2>&1 \
     || sudo apt-get install -y -qq --no-install-recommends rpicam-apps > /dev/null 2>&1 \
     || warn "rpicam-apps not installed (only needed for the camera self-test)"
+if [ "$ARCH" = armhf ]; then
+    # 32-bit: PyAV from apt (piwheels' newer PyAV is built for a newer Debian), plus the
+    # libraries piwheels' dlib wheel links against.
+    sudo apt-get install -y -qq --no-install-recommends \
+        python3-av libopenblas0-pthread libgfortran5 libgif7 > /dev/null
+fi
 ok "system packages ready"
 
 # --- 2. swap for small boards ------------------------------------------------------------------
@@ -60,13 +72,21 @@ say "Creating the Python environment (.venv, sees the apt packages)"
 NUMPY_VER="$(python3 -c 'import numpy; print(numpy.__version__)')"
 echo "numpy==$NUMPY_VER" > /tmp/facekey-constraints.txt
 say "Installing FaceKey's Python packages (numpy pinned to the system's $NUMPY_VER)"
-.venv/bin/pip install -q -r deploy/requirements-pi.txt -c /tmp/facekey-constraints.txt
+REQS=deploy/requirements-pi.txt
+PIP_EXTRA=()
+if [ "$ARCH" = armhf ]; then
+    # dlib-bin has no 32-bit build: use piwheels' prebuilt dlib; PyAV already came from apt.
+    sed -e 's/^dlib-bin[^ ]*/dlib>=19.24/' -e '/^av[>=]/d' deploy/requirements-pi.txt > /tmp/facekey-requirements.txt
+    REQS=/tmp/facekey-requirements.txt
+    PIP_EXTRA=(--extra-index-url https://www.piwheels.org/simple --prefer-binary)
+fi
+.venv/bin/pip install -q "${PIP_EXTRA[@]}" -r "$REQS" -c /tmp/facekey-constraints.txt
 .venv/bin/pip install -q --no-deps face_recognition==1.3.0
 .venv/bin/python - <<'PY'
 import warnings; warnings.filterwarnings("ignore")
 import cv2, numpy, dlib, face_recognition, picamera2, gpiozero, av, gtts, openai, flask
 print(f"    \033[32m✓\033[0m cv2 {cv2.__version__}, numpy {numpy.__version__}, dlib {dlib.__version__}, "
-      f"face_recognition, picamera2, gpiozero {gpiozero.__version__}, PyAV, gTTS, openai, flask")
+      f"face_recognition, picamera2, gpiozero {getattr(gpiozero, '__version__', '')}, PyAV, gTTS, openai, flask")
 PY
 
 # --- 5. settings -------------------------------------------------------------------------------
@@ -89,6 +109,9 @@ say "Looking for the camera"
 if command -v rpicam-hello > /dev/null; then
     if rpicam-hello --list-cameras 2>&1 | grep -q "imx\|ov5647"; then
         ok "$(rpicam-hello --list-cameras 2>&1 | grep -m1 -E 'imx|ov5647' | sed 's/^ *//')"
+        if rpicam-hello --list-cameras 2>&1 | grep -q "ov5647"; then
+            ok "Camera v1.3 (OV5647): fixed focus, so faces are sharpest at 40-60 cm in good light"
+        fi
     else
         warn "no camera found: check the ribbon cable (contacts the right way round, latch closed)"
     fi
@@ -98,8 +121,12 @@ fi
 say "Installing the auto-start service (facekey.service)"
 sed -e "s#__USER__#$APP_USER#g" -e "s#__DIR__#$APP_DIR#g" deploy/facekey.service \
     | sudo tee /etc/systemd/system/facekey.service > /dev/null
+sed -e "s#__DIR__#$APP_DIR#g" deploy/facekey-camera.service \
+    | sudo tee /etc/systemd/system/facekey-camera.service > /dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable facekey > /dev/null 2>&1 && ok "enabled: FaceKey starts on every boot"
+sudo systemctl enable facekey-camera > /dev/null 2>&1 \
+    && ok "enabled: camera retry at boot (for cameras that aren't ready in time)"
 
 cat <<EOF
 
