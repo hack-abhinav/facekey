@@ -21,7 +21,7 @@ and fully runnable on a Mac with simulated hardware.
 | 🖥️ **Door panel** | A live web page with the lock, LEDs, sensor, camera view with named face boxes, and the access log. |
 
 ```
- RCWL-1601 ──wake──▶ camera ──▶ face_recognition ──▶ blink check ──▶ relay ▶ 12 V solenoid
+ HC-SR04 ────wake──▶ camera ──▶ face_recognition ──▶ blink check ──▶ relay ▶ 12 V solenoid
   (< 50 cm)       (Pi camera)     (tolerance 0.5)                    LEDs, buzzer
                                        │ unknown / not allowed now
                                        ▼
