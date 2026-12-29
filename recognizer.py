@@ -6,9 +6,10 @@ Face recognition with face_recognition (dlib) + OpenCV.
     faces = rec.recognize(frame)           # list[Face], best match per face
     rec.recognize_name(frame)              # -> "Abhinav" | None   (spec helper)
 
-Frames are downscaled (FRAME_SCALE, default 0.25) before detection, which is
-what makes this fast enough on a Pi 5. Matching uses face_recognition's distance
-with tolerance FACE_TOLERANCE (0.5; lower is stricter).
+Faces are found on a downscaled frame (FRAME_SCALE, default 0.5), which is what
+makes this fast enough on a Pi, then encoded from the full-resolution frame so the
+fingerprint is built from real detail, not a 40-pixel thumbnail. Matching uses
+face_recognition's distance with tolerance FACE_TOLERANCE (0.5; lower is stricter).
 
 Encodings are stored as JSON (128 numbers per sample), not pickle, so the file is
 readable and safe to load.
@@ -136,20 +137,28 @@ class Recognizer:
         self.store = store or FaceStore()
         self.tolerance = config.FACE_TOLERANCE if tolerance is None else tolerance
 
-    def detect(self, frame, scale: float | None = None, jitters: int = 1):
-        """-> [(box_full_frame, encoding)] for every face in a BGR frame."""
+    def detect(self, frame, scale: float | None = None, jitters: int = 1, upsample: int = 1):
+        """-> [(box_full_frame, encoding)] for every face in a BGR frame.
+
+        Faces are looked for at `scale` (upsample=1 also finds faces half the size,
+        at ~4x the cost) and encoded from the full-resolution frame."""
         import cv2
 
         scale = config.FRAME_SCALE if scale is None else scale
-        small = cv2.resize(frame, (0, 0), fx=scale, fy=scale) if scale != 1 else frame
-        rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+        small = cv2.resize(frame, (0, 0), fx=scale, fy=scale,
+                           interpolation=cv2.INTER_AREA) if scale != 1 else frame
         fr = _fr()
-        locations = fr.face_locations(rgb, model="hog")
+        locations = fr.face_locations(cv2.cvtColor(small, cv2.COLOR_BGR2RGB),
+                                      number_of_times_to_upsample=upsample, model="hog")
         if not locations:
             return []
-        encodings = fr.face_encodings(rgb, locations, num_jitters=jitters)
+        h, w = frame.shape[:2]
         inv = 1 / scale
-        return [(tuple(int(v * inv) for v in loc), enc) for loc, enc in zip(locations, encodings)]
+        boxes = [(max(0, int(t * inv)), min(w, int(r * inv)), min(h, int(b * inv)), max(0, int(l * inv)))
+                 for t, r, b, l in locations]
+        rgb_full = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        encodings = fr.face_encodings(rgb_full, boxes, num_jitters=jitters)
+        return list(zip(boxes, encodings))
 
     def match(self, encoding: np.ndarray) -> tuple[str | None, float]:
         names, known = self.store.flat()
@@ -163,8 +172,12 @@ class Recognizer:
         return (name if dist <= self.tolerance else None), dist
 
     def recognize(self, frame, scale: float | None = None) -> list[Face]:
+        found = self.detect(frame, scale, upsample=config.DETECT_UPSAMPLE)
+        retry = config.DETECT_RETRY_SCALE
+        if not found and scale is None and retry > config.FRAME_SCALE:
+            found = self.detect(frame, retry, upsample=0)  # a dim or smaller face
         faces = []
-        for box, enc in self.detect(frame, scale):
+        for box, enc in found:
             name, dist = self.match(enc)
             faces.append(Face(name, dist, box, enc))
         return sorted(faces, key=lambda f: f.area, reverse=True)  # closest (biggest) first

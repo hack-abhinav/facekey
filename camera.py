@@ -11,6 +11,10 @@ Camera interface with two implementations and the same methods:
     cam.close()
     # or: with make_camera() as cam: ...
 
+Every frame from read() is rotated (CAMERA_ROTATE) and, if the face area is too
+dark, brightened by enhance.lift (CAMERA_ENHANCE); cam.last_raw keeps the untouched
+frame for before/after checks. Snapshots get the fuller enhance.for_people.
+
 Also: save_snapshot(frame) and cleanup_snapshots() for the 24 h snapshot store.
 """
 
@@ -26,7 +30,7 @@ import config
 
 log = logging.getLogger("camera")
 
-WIDTH, HEIGHT = 640, 480
+WIDTH, HEIGHT = config.CAMERA_WIDTH, config.CAMERA_HEIGHT
 
 
 class CameraError(RuntimeError):
@@ -38,6 +42,7 @@ class Camera:
 
     def __init__(self):
         self._open = False
+        self.last_raw = None  # last frame before enhancement
 
     @property
     def is_open(self) -> bool:
@@ -46,8 +51,20 @@ class Camera:
     def open(self) -> None:
         raise NotImplementedError
 
-    def read(self):
+    def _grab(self):
+        """One raw frame straight from the device, or None."""
         raise NotImplementedError
+
+    def read(self):
+        if not self._open:
+            return None
+        frame = self._rotate(self._grab())
+        self.last_raw = frame
+        if frame is None or not config.CAMERA_ENHANCE:
+            return frame
+        from enhance import lift
+
+        return lift(frame)
 
     def close(self) -> None:
         raise NotImplementedError
@@ -97,11 +114,9 @@ class WebcamCamera(Camera):
         self._open = True
         log.info("webcam %d on", self.index)
 
-    def read(self):
-        if not self._open:
-            return None
+    def _grab(self):
         ok, frame = self.cap.read()
-        return self._rotate(frame) if ok else None
+        return frame if ok else None
 
     def close(self) -> None:
         if self.cap is not None:
@@ -139,25 +154,61 @@ class PiCamera(Camera):
             self.close()
             raise CameraError(f"Pi camera failed to start: {e} (cable seated? `rpicam-hello` works?)") from e
         self.model = str(self.cam.camera_properties.get("Model", "unknown"))
-        # Only Camera Module 3 has autofocus. v1.3 and V2 are fixed focus (sharpest from
-        # about 1 m out, still fine for faces at 40-60 cm), so there is nothing to set.
-        if "AfMode" in self.cam.camera_controls:
-            try:
-                from libcamera import controls
-
-                self.cam.set_controls({"AfMode": controls.AfModeEnum.Continuous})
-                self.autofocus = True
-            except Exception as e:  # noqa: BLE001
-                log.warning("could not turn on autofocus: %s", e)
+        self._tune()
         time.sleep(0.5)  # let auto-exposure settle
         self._open = True
         log.info("Pi camera on (%s, %s)", self.model,
-                 "autofocus" if self.autofocus else "fixed focus")
+                 "autofocus" if self.autofocus
+                 else f"focus locked at {config.CAMERA_FOCUS_CM:g} cm" if config.CAMERA_FOCUS_CM > 0
+                 and "LensPosition" in self.cam.camera_controls else "fixed focus")
 
-    def read(self):
-        if not self._open:
-            return None
-        return self._rotate(self.cam.capture_array("main"))
+    def _tune(self) -> None:
+        """Picture-quality settings, only those this sensor advertises:
+
+        NoiseReductionMode HighQuality  less grain than the video default (Fast)
+        Sharpness CAMERA_SHARPNESS      only if changed: extra sharpening hurt matching
+        ExposureValue CAMERA_EV         brighter picture for a backlit doorway
+        FrameDurationLimits             lets auto-exposure go up to CAMERA_MAX_EXPOSURE_MS
+                                        in the dark (video mode stops at 33 ms)
+        AfMode Continuous               Module 3 only; v1.3 and V2 are fixed focus
+                                        (fine for faces at 40-60 cm)
+        LensPosition                    Module 3 with CAMERA_FOCUS_CM: focus locked at
+                                        that distance instead (works in the dark)
+        """
+        have = self.cam.camera_controls
+        wanted = {}
+        if "NoiseReductionMode" in have:
+            wanted["NoiseReductionMode"] = _enum("draft.NoiseReductionModeEnum.HighQuality", 2)
+        if "Sharpness" in have and config.CAMERA_SHARPNESS != 1.0:
+            wanted["Sharpness"] = config.CAMERA_SHARPNESS
+        if "ExposureValue" in have and config.CAMERA_EV:
+            wanted["ExposureValue"] = config.CAMERA_EV
+        if "FrameDurationLimits" in have and config.CAMERA_MAX_EXPOSURE_MS > 33.4:
+            # min stays 33 ms: in good light it still runs at 30 fps with short exposures
+            wanted["FrameDurationLimits"] = (33333, int(config.CAMERA_MAX_EXPOSURE_MS * 1000))
+        if "AfMode" in have and config.CAMERA_FOCUS_CM > 0 and "LensPosition" in have:
+            wanted["AfMode"] = _enum("AfModeEnum.Manual", 0)
+            wanted["LensPosition"] = 100.0 / config.CAMERA_FOCUS_CM  # dioptres
+        elif "AfMode" in have:
+            wanted["AfMode"] = _enum("AfModeEnum.Continuous", 2)
+        if not wanted:
+            return
+        try:
+            self.cam.set_controls(wanted)
+            applied = list(wanted)
+        except Exception:  # noqa: BLE001 - one bad control must not lose the others
+            applied = []
+            for key, value in wanted.items():
+                try:
+                    self.cam.set_controls({key: value})
+                    applied.append(key)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("camera control %s not set: %s", key, e)
+        self.autofocus = "AfMode" in applied and "LensPosition" not in applied
+        log.info("camera tuned: %s", ", ".join(applied) or "nothing")
+
+    def _grab(self):
+        return self.cam.capture_array("main")
 
     def close(self) -> None:
         if self.cam is not None:
@@ -195,6 +246,20 @@ class FakeCamera(Camera):
         self._open = False
 
 
+def _enum(path: str, fallback: int):
+    """A libcamera enum value such as "AfModeEnum.Continuous", or its integer if this
+    libcamera build doesn't expose it (picamera2 accepts either)."""
+    try:
+        from libcamera import controls
+
+        value = controls
+        for part in path.split("."):
+            value = getattr(value, part)
+        return value
+    except Exception:  # noqa: BLE001
+        return fallback
+
+
 def make_camera() -> Camera:
     return PiCamera() if config.CAMERA == "picamera" else WebcamCamera()
 
@@ -205,6 +270,10 @@ def save_snapshot(frame, label: str = "visitor") -> Path:
     import cv2
 
     config.ensure_dirs()
+    if config.CAMERA_ENHANCE:
+        from enhance import for_people
+
+        frame = for_people(frame)
     safe = "".join(c for c in label.lower() if c.isalnum() or c in "-_")[:20] or "visitor"
     path = config.SNAPSHOT_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{safe}-{secrets.token_hex(2)}.jpg"
     cv2.imwrite(str(path), frame, [cv2.IMWRITE_JPEG_QUALITY, 85])

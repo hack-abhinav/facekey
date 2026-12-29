@@ -82,3 +82,56 @@ def test_camera_module_3_turns_on_autofocus(fake_picamera2):
     with camera.PiCamera() as cam:
         assert cam.model == "imx708" and cam.autofocus
         assert made[0].set_calls == [{"AfMode": "continuous"}]
+
+
+def test_quality_controls_only_those_the_sensor_has(fake_picamera2, monkeypatch):
+    monkeypatch.setattr(camera.config, "CAMERA_EV", 0.5)
+    monkeypatch.setattr(camera.config, "CAMERA_SHARPNESS", 1.0)  # stock: not sent
+    monkeypatch.setattr(camera.config, "CAMERA_MAX_EXPOSURE_MS", 100)
+    made = fake_picamera2("imx219", {"NoiseReductionMode": (0, 4, 0), "Sharpness": (0, 16, 1),
+                                     "ExposureValue": (-8, 8, 0), "FrameDurationLimits": (0, 1, 0)})
+    with camera.PiCamera() as cam:
+        assert not cam.autofocus
+    # libcamera's draft enum isn't in the fake: falls back to HighQuality = 2
+    assert made[0].set_calls == [{"NoiseReductionMode": 2, "ExposureValue": 0.5,
+                                  "FrameDurationLimits": (33333, 100000)}]
+
+
+def test_one_rejected_control_keeps_the_rest(fake_picamera2):
+
+    made = fake_picamera2("imx708", {"AfMode": (0, 2, 0), "NoiseReductionMode": (0, 4, 0)})
+    cam = camera.PiCamera()
+    orig = FakePicamera2.set_controls
+
+    def picky(self, ctrls):
+        if "NoiseReductionMode" in ctrls:
+            raise RuntimeError("not in this mode")
+        orig(self, ctrls)
+
+    FakePicamera2.set_controls = picky
+    try:
+        cam.open()
+    finally:
+        FakePicamera2.set_controls = orig
+    assert cam.autofocus and made[0].set_calls == [{"AfMode": "continuous"}]
+    cam.close()
+
+
+def test_read_brightens_dark_frames_and_keeps_raw(fake_picamera2, monkeypatch):
+    fake_picamera2("ov5647", {})
+    dark = np.full((480, 640, 3), 25, np.uint8)
+    monkeypatch.setattr(FakePicamera2, "capture_array", lambda self, name: dark.copy())
+    with camera.PiCamera() as cam:
+        monkeypatch.setattr(camera.config, "CAMERA_ENHANCE", True)
+        out = cam.read()
+        assert out.mean() > 60 and cam.last_raw.mean() == 25
+        monkeypatch.setattr(camera.config, "CAMERA_ENHANCE", False)
+        assert cam.read().mean() == 25
+
+
+def test_module_3_focus_can_be_locked(fake_picamera2, monkeypatch):
+    monkeypatch.setattr(camera.config, "CAMERA_FOCUS_CM", 50)
+    made = fake_picamera2("imx708", {"AfMode": (0, 2, 0), "LensPosition": (0.0, 15.0, 1.0)})
+    with camera.PiCamera() as cam:
+        assert not cam.autofocus
+    assert made[0].set_calls == [{"AfMode": 0, "LensPosition": 2.0}]

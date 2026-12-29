@@ -100,10 +100,11 @@ def camera_test() -> str:
 
     try:
         with make_camera() as cam:
-            frame = None
+            frame = raw = None
             for _ in range(10):
                 frame = cam.read()
                 if frame is not None:
+                    raw = cam.last_raw
                     break
                 time.sleep(0.1)
             model = getattr(cam, "model", None)
@@ -116,8 +117,13 @@ def camera_test() -> str:
     out = config.DATA_DIR / "hwtest.jpg"
     cv2.imwrite(str(out), frame)
     faces = Recognizer(FaceStore()).recognize(frame)
-    who = ", ".join(f.name or "unknown" for f in faces) or "no face in view"
-    return f"PASS ({sensor}{frame.shape[1]}x{frame.shape[0]}, {who}) -> {out}"
+    who = ", ".join(f"{f.name or 'unknown'} {f.distance:.2f}" for f in faces) or "no face in view"
+    extra = ""
+    if raw is not None and raw is not frame:  # CAMERA_ENHANCE brightened this one
+        raw_out = config.DATA_DIR / "hwtest-raw.jpg"
+        cv2.imwrite(str(raw_out), raw)
+        extra = f", before brightening: {raw_out.name}"
+    return f"PASS ({sensor}{frame.shape[1]}x{frame.shape[0]}, {who}) -> {out}{extra}"
 
 
 if __name__ == "__main__":

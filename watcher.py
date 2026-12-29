@@ -312,7 +312,7 @@ class FaceWatcher(threading.Thread):
                 continue
             frame, frames = f, frames + 1
             if frames % 10 == 0:  # they may have moved: refresh the face box
-                found = self.recognizer.detect(frame)
+                found = self.recognizer.detect(frame, upsample=config.DETECT_UPSAMPLE)
                 if found:
                     box = max(found, key=lambda x: (x[0][2] - x[0][0]) * (x[0][1] - x[0][3]))[0]
             self._preview(frame, [Face(name, 0.0, box, None)], banner=banner)

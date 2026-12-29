@@ -136,3 +136,23 @@ def test_enroll_command(hw, door, tmp_path):
     h.enroller = lambda name, sender, lang: f"enrolling {name} for {sender}"
     assert h.handle("enroll", {"name": "Priya"}, "Abhinav") == "enrolling Priya for Abhinav"
     d.close()
+
+
+def test_recognize_retries_at_a_larger_scale(tmp_path, monkeypatch):
+    import config
+
+    r = Recognizer(FaceStore(str(tmp_path / "enc.json")))
+    calls = []
+
+    def fake_detect(frame, scale=None, jitters=1, upsample=1):
+        calls.append((scale, upsample))
+        return [((10, 50, 50, 10), np.zeros(128))] if scale == 0.8 else []
+
+    monkeypatch.setattr(r, "detect", fake_detect)
+    monkeypatch.setattr(config, "DETECT_RETRY_SCALE", 0.8)
+    monkeypatch.setattr(config, "DETECT_UPSAMPLE", 0)
+    faces = r.recognize(np.zeros((480, 640, 3), np.uint8))
+    assert len(faces) == 1 and calls == [(None, 0), (0.8, 0)]
+    monkeypatch.setattr(config, "DETECT_RETRY_SCALE", 0)
+    calls.clear()
+    assert r.recognize(np.zeros((480, 640, 3), np.uint8)) == [] and calls == [(None, 0)]
