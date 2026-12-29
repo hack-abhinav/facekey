@@ -49,7 +49,7 @@ class FakeRecognizer:
             return []
         return [Face(NAMES.get(code), 0.3 if code in NAMES else 0.8, (5, 40, 40, 5), self._enc(code))]
 
-    def detect(self, f, scale=None, jitters=1):
+    def detect(self, f, scale=None, jitters=1, upsample=1):
         code = int(f[0, 0, 0])
         return [] if code == NOBODY else [((5, 40, 40, 5), self._enc(code))]
 

@@ -59,7 +59,7 @@ class OneFaceRecognizer:
     def recognize(self, f, scale=None):
         return [Face("Abhinav", 0.3, (5, 40, 40, 5), np.zeros(128))]
 
-    def detect(self, f, scale=None, jitters=1):
+    def detect(self, f, scale=None, jitters=1, upsample=1):
         return [((5, 40, 40, 5), np.zeros(128))]
 
     def match(self, enc):

@@ -70,6 +70,25 @@ _cam_raw = _str("CAMERA", "auto").lower()
 CAMERA: str = ("picamera" if ON_PI else "webcam") if _cam_raw in ("", "auto") else _cam_raw
 WEBCAM_INDEX = _int("WEBCAM_INDEX", 0)
 CAMERA_ROTATE = _int("CAMERA_ROTATE", 0)  # 0 / 90 / 180 / 270 if the camera is mounted turned
+CAMERA_WIDTH = _int("CAMERA_WIDTH", 640)
+CAMERA_HEIGHT = _int("CAMERA_HEIGHT", 480)
+
+# --- Picture quality ---------------------------------------------------------------
+# enhance.py: brighten a too-dark face for recognition; snapshots also get contrast +
+# sharpening (that part looks better to people but hurts face matching).
+CAMERA_ENHANCE = _bool("CAMERA_ENHANCE", True)
+ENHANCE_CONTRAST = _float("ENHANCE_CONTRAST", 2.0)  # snapshots: CLAHE clip limit; 0 = off
+ENHANCE_SHARPEN = _float("ENHANCE_SHARPEN", 0.5)    # snapshots: unsharp-mask amount; 0 = off
+# Pi camera sensor/ISP settings (ignored by the webcam and by sensors that lack them).
+CAMERA_SHARPNESS = _float("CAMERA_SHARPNESS", 1.0)  # libcamera Sharpness, 1.0 = stock
+CAMERA_EV = _float("CAMERA_EV", 0.0)                # exposure compensation; +0.5..+1 for a backlit door
+# Longest exposure the Pi camera may use when it's dark. Video mode caps it at 33 ms
+# (30 fps), but recognition runs at ~6 fps, so 100 ms gathers 3x the light for free.
+# Lower it if moving faces come out blurred.
+CAMERA_MAX_EXPOSURE_MS = _float("CAMERA_MAX_EXPOSURE_MS", 100)
+# Camera Module 3 only: 0 = autofocus. A distance in cm locks focus there instead;
+# autofocus hunts and gives up in the dark, a fixed ~50 cm (the wake distance) doesn't.
+CAMERA_FOCUS_CM = _float("CAMERA_FOCUS_CM", 0)
 
 LOG_LEVEL = _str("LOG_LEVEL", "INFO").upper()
 
@@ -98,7 +117,16 @@ CAMERA_ACTIVE_SECONDS = _float("CAMERA_ACTIVE_SECONDS", 15)
 
 # --- Face recognition (Phase 4) --------------------------------------------
 FACE_TOLERANCE = _float("FACE_TOLERANCE", 0.5)     # lower = stricter (face_recognition distance)
-FRAME_SCALE = _float("FRAME_SCALE", 0.25)          # downscale frames before detection (speed)
+# Detection runs on a downscaled frame for speed; the face is then encoded from the
+# full-resolution frame, so the 128-number fingerprint comes from real detail.
+# 0.5 with no upsampling costs about the same as the old 0.25 + 1x upsample, but the
+# detector sees real pixels instead of interpolated ones.
+FRAME_SCALE = _float("FRAME_SCALE", 0.5)           # downscale frames before detection (speed)
+DETECT_UPSAMPLE = _int("DETECT_UPSAMPLE", 0)       # 1 = find smaller/farther faces, ~4x slower
+# No face at FRAME_SCALE? Look once more at this larger scale before giving up. The
+# camera only runs when someone is within wake distance, so "no face" is usually a
+# miss (dark, slightly far). Pi 4: 55 ms at 0.5, +~90 ms for the retry. 0 = off.
+DETECT_RETRY_SCALE = _float("DETECT_RETRY_SCALE", 0.8)
 ENROLL_SCALE = _float("ENROLL_SCALE", 0.5)         # less downscaling when enrolling (quality)
 MAX_FPS = _float("MAX_FPS", 5)                     # recognition rate cap while the camera is on
 CONFIRM_FRAMES = _int("CONFIRM_FRAMES", 2)         # same known face N frames in a row -> unlock
@@ -230,7 +258,8 @@ def summary() -> str:
         [
             f"  platform      : {'Raspberry Pi' if ON_PI else sys.platform}",
             f"  mock hardware : {MOCK_HARDWARE}",
-            f"  camera        : {CAMERA}",
+            f"  camera        : {CAMERA} {CAMERA_WIDTH}x{CAMERA_HEIGHT}"
+            f"{', enhance on' if CAMERA_ENHANCE else ''}",
             f"  pins (BCM)    : trig={PIN_TRIG} echo={PIN_ECHO} relay={PIN_RELAY}"
             f"{' (active-low)' if RELAY_ACTIVE_LOW else ''} green={PIN_GREEN_LED}"
             f" red={PIN_RED_LED} buzzer={PIN_BUZZER} button={PIN_EXIT_BUTTON}",
